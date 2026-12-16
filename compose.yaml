@@ -1,0 +1,26 @@
+name: llm-runner-demo
+services:
+  api:
+    build: .
+    init: true
+    ports:
+      - "127.0.0.1:${HOST_PORT:-18080}:8000"
+    environment:
+      MODEL_BACKEND: ${MODEL_BACKEND:-mock}
+      VLLM_BASE_URL: ${VLLM_BASE_URL:-http://host.docker.internal:8000/v1}
+      VLLM_MODEL: ${VLLM_MODEL:-}
+      VLLM_API_KEY: ${VLLM_API_KEY:-EMPTY}
+      GLOBAL_MAX_CONCURRENCY: ${GLOBAL_MAX_CONCURRENCY:-100}
+      BATCH_CONCURRENCY: ${BATCH_CONCURRENCY:-5}
+      BATCH_CHUNK_SIZE: ${BATCH_CHUNK_SIZE:-10}
+      REQUEST_TIMEOUT_SECONDS: ${REQUEST_TIMEOUT_SECONDS:-60}
+      MAX_RETRIES: ${MAX_RETRIES:-2}
+      FAILED_BATCH_RETRIES: ${FAILED_BATCH_RETRIES:-1}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
