@@ -11,6 +11,8 @@ toc: false
 
 **브라우저가 끊은 건 FastAPI와의 연결이다.** 그 시점에 FastAPI는 이미 여덟 건을 LangChain의 스레드 풀에 맡겼다. 기본 `batch()`는 브라우저가 연결을 끊었는지 확인하지 않는다. 그래서 1번을 처리하던 스레드가 비자 기다리던 3번을 꺼내 모델에 보냈다.
 
+[GitHub에서 소스코드와 실험 예제 보기](https://github.com/sungreong/llm-batch-runner)
+
 ![브라우저가 FastAPI와의 연결을 끊어도 FastAPI에서 모델 서버로 보내는 요청은 계속된다.](images/01-disconnect.webp)
 
 그림에서 FastAPI는 두 가지 역할을 한다. 브라우저의 요청을 받을 때는 서버이고, vLLM에 요약을 요청할 때는 클라이언트다. 왼쪽에서 일어난 취소를 오른쪽에 전달할 코드는 어디에 있을까? 문제가 생긴 함수를 다시 열어 봤다.
@@ -554,6 +556,8 @@ async def classify(items):
 **같은 문서의 여러 시도를 연결할 때.** LangChain 콜백으로 모델 호출을 추적할 수 있다. 예제는 `request_id_prefix`로 항목 ID를 만들고 `extra_headers`를 복사한 뒤 `X-Request-ID`를 설정한다. 연결한 모델이나 프록시가 해당 헤더를 실제로 전달하고 기록하는지 확인해야 한다. 같은 ID를 보냈다는 이유만으로 중복 실행이나 중복 과금이 방지되지는 않는다.
 
 ## 직접 확인해 보기
+
+[GitHub에서 소스코드와 실험 예제 보기](https://github.com/sungreong/llm-batch-runner)
 
 예제 프로젝트의 `llm_runner` 폴더에서 PowerShell로 실행한다. 실험 스크립트는 컨테이너 안에 테스트용 서버를 별도로 띄운다. 모델 API 키가 없어도 된다.
 
