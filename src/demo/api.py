@@ -6,7 +6,7 @@ from fastapi import APIRouter, FastAPI
 
 from llm_runner.fastapi_batch import disconnect_dependency
 
-from . import routes
+from . import nested_routes, routes
 from .routes import process_groups as process_groups
 from .settings import configure_logging
 
@@ -21,6 +21,7 @@ def register_routes(app: FastAPI):
     jobs = APIRouter(dependencies=[disconnect_dependency()])
     jobs.include_router(routes.batch_router)
     jobs.include_router(routes.mixed_router)
+    jobs.include_router(nested_routes.router)
     app.include_router(jobs)
     app.include_router(routes.health_router)
     app.state.routes_registered = True

@@ -196,9 +196,9 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
-                for mode in ("sync", "async", "nested"):
+                for mode in ("sync", "async", "nested", None):
                     result = await client.post(
-                        "/mixed", params={"mode": mode},
+                        "/mixed" if mode else "/nested", params={"mode": mode} if mode else {},
                         json={"prompts": ["  A  ", "[fail]", "A"]},
                     )
                     self.assertEqual(result.raise_for_status().json(), {
@@ -210,7 +210,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_disconnect_cancels_before_save(self):
         from demo.api import app
 
-        for mode in ("sync", "async", "nested"):
+        for mode in ("sync", "async", "nested", None):
             started = asyncio.Event()
             stopped = asyncio.Event()
             calls = []
@@ -233,8 +233,8 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
 
             scope = {
                 "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
-                "method": "POST", "scheme": "http", "path": "/mixed",
-                "query_string": f"mode={mode}".encode(),
+                "method": "POST", "scheme": "http", "path": "/mixed" if mode else "/nested",
+                "query_string": f"mode={mode}".encode() if mode else b"",
                 "headers": [(b"content-type", b"application/json")],
             }
             with patch("demo.settings._MODEL", SlowModel()), patch.dict(
@@ -255,7 +255,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
 
         for _ in range(2):
             async with app.router.lifespan_context(app):
-                for path in ("/batch", "/abatch", "/mixed", "/health"):
+                for path in ("/batch", "/abatch", "/mixed", "/nested", "/health"):
                     matches = [r for r in app.routes if r.path == path]
                     self.assertEqual(len(matches), 1)
                     deps = matches[0].dependant.dependencies

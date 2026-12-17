@@ -30,12 +30,13 @@ docker compose exec -T api python -m unittest discover -s tests -v
 
 ```python
 from fastapi import APIRouter
-from demo import routes
+from demo import nested_routes, routes
 from llm_runner.fastapi_batch import disconnect_dependency
 
 jobs = APIRouter(dependencies=[disconnect_dependency()])
 jobs.include_router(routes.batch_router)  # /batch, /abatch
 jobs.include_router(routes.mixed_router)  # /mixed
+jobs.include_router(nested_routes.router)
 app.include_router(jobs)
 app.include_router(routes.health_router)  # /health는 감시 제외
 ```
@@ -95,6 +96,13 @@ FastAPI 0.116.1, LangChain 1.1.3, langchain-core 1.2.18, langchain-openai 1.1.9,
 | `/mixed?mode=nested` | 기존 동기 함수 `process_v1`에서 비동기 함수 `process_v1_v1`의 결과가 필요합니다. AnyIO 작업 스레드에서 이벤트 루프로 돌아가 `await runner.abatch()`를 실행합니다. |
 
 ### 기존 동기 비즈니스 로직을 유지해야 하는 경우
+
+[전용 라우터](src/demo/nested_routes.py)에서 `POST /nested`를 호출하면 `/mixed?mode=nested`와 같은 처리 경로를 실행합니다. [상위 라우터](src/demo/api.py)에서 연결 감시를 한 번 등록합니다.
+
+```powershell
+$body = @{prompts = @("A", "[recover]", "[fail]")} | ConvertTo-Json
+Invoke-RestMethod -Uri "http://127.0.0.1:18080/nested" -Method Post -ContentType "application/json" -Body $body
+```
 
 여러 서비스가 동기 함수 `process_v1`을 함께 쓰고 있어 이를 `async def`로 바꾸면 호출부까지 모두 수정해야 한다고 가정합니다. 이때 안쪽의 LLM 함수만 비동기로 호출해야 한다면 `mode=nested`를 선택하세요.
 

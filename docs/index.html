@@ -175,13 +175,14 @@ el('play').onclick=()=>{
 }
 const samples=[
 ['여러 라우터','일반 JSON 배치 경로만 상위 라우터로 묶습니다. 앱에 같은 경로를 다시 등록하지 마세요.','api.py',`from fastapi import APIRouter, FastAPI
-from demo import routes
+from demo import nested_routes, routes
 from llm_runner.fastapi_batch import disconnect_dependency
 
 app = FastAPI()
 jobs = APIRouter(dependencies=[disconnect_dependency()])
 jobs.include_router(routes.batch_router)
 jobs.include_router(routes.mixed_router)
+jobs.include_router(nested_routes.router)
 app.include_router(jobs)
 app.include_router(routes.health_router)`],
 ['lifespan','기존에 시작 시 라우터를 등록한다면 이 방식을 선택합니다. 위 등록 방식과 둘 중 하나만 사용합니다.','api.py',`from contextlib import asynccontextmanager
@@ -203,7 +204,7 @@ def service(prompts):
 
 async def async_service(prompts):
     return await make_runner().abatch(prompts)`],
-['동기 안에서 비동기 호출','/mixed?mode=nested · 기존 비즈니스 로직 때문에 process_v1을 동기 함수로 유지하면서 안쪽의 process_v1_v1만 비동기로 호출해야 할 때 선택하세요. 기존 전처리는 그대로 두고, process에서 run_in_threadpool로 작업 스레드에 진입한 뒤 process_v1에서 anyio.from_thread.run으로 결과를 받습니다. 호출 경로 전체를 비동기로 바꿀 수 있다면 await로 연결하는 편이 간단합니다.','mixed.py',`from functools import partial
+['동기 안에서 비동기 호출','POST /nested 또는 /mixed?mode=nested · 기존 비즈니스 로직 때문에 process_v1을 동기 함수로 유지하면서 안쪽의 process_v1_v1만 비동기로 호출해야 할 때 선택하세요. 기존 전처리는 그대로 두고, process에서 run_in_threadpool로 작업 스레드에 진입한 뒤 process_v1에서 anyio.from_thread.run으로 결과를 받습니다. 호출 경로 전체를 비동기로 바꿀 수 있다면 await로 연결하는 편이 간단합니다.','mixed.py',`from functools import partial
 
 import anyio
 from starlette.concurrency import run_in_threadpool
