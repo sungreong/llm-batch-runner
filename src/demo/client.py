@@ -1,4 +1,4 @@
-"""Exercise both routes of the local mock server, including HTTP disconnect."""
+"""Exercise all routes of the local mock server, including HTTP disconnect."""
 
 import asyncio
 import sys
@@ -21,7 +21,7 @@ async def main(url):
         print("Retry:", result)
         assert result["failed_indices"] == [2] and result["results"][1] is not None
 
-        for route in ("/batch", "/abatch"):
+        for route in ("/batch", "/abatch", "/mixed?mode=sync", "/mixed?mode=async"):
             a = asyncio.create_task(post(route, ["[slow]"] * 12))
             await asyncio.sleep(0.3)
             b = asyncio.create_task(post(route, ["B1", "B2"]))

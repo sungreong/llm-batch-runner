@@ -117,16 +117,15 @@ def summarize(texts, request):
 아래 예제에서는 문서 정리와 프롬프트 생성 단계를 생략했다. 모델을 호출하는 `service()`만 보면, 함수 안에서 실행기를 새로 만들어도 `request`를 넘겨줄 필요가 없다.
 
 ```python
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter
 from demo.settings import make_runner
 from llm_runner.fastapi_batch import (
-    stop_on_disconnect,
+    disconnect_dependency,
 )
 
 router = APIRouter(
     dependencies=[
-        Depends(stop_on_disconnect,
-                scope="function")
+        disconnect_dependency()
     ]
 )
 
@@ -157,7 +156,7 @@ def run_batch(prompts: list[str]):
 1. A가 들어오면 `stop_on_disconnect`가 JSON 본문을 먼저 읽어 캐시하고 A 전용 이벤트를 만든다. B가 들어오면 B 전용 이벤트를 따로 만든다.
 2. 각 요청의 `ContextVar`에 해당 이벤트를 연결하고 감시 작업을 띄운다. 감시 작업은 [ASGI의 http.disconnect 메시지](https://asgi.readthedocs.io/en/latest/specs/www.html#disconnect-receive-event)를 기다린다.
 3. A의 연결이 끊기면 감시 작업이 A의 이벤트를 켜고 A의 취소 범위를 취소한다. 실행기는 다음 호출을 막고 진행 중인 비동기 작업을 정리한다. B의 이벤트는 그대로다.
-4. 라우터 함수가 끝나면 감시 작업을 정리하고 이전 문맥을 복원한다. [FastAPI의 함수 범위 의존성](https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/)을 쓴 이유다.
+4. 요청 의존성이 종료될 때 감시 작업을 정리하고 이전 문맥을 복원한다. 예제의 `disconnect_dependency()`는 FastAPI 0.116.1에서 `Depends(stop_on_disconnect)`를 반환한다. [FastAPI 0.121.0부터 지원하는 함수 범위](https://fastapi.tiangolo.com/advanced/advanced-dependencies/)를 사용할 수 있으면 `scope="function"`을 지정해 응답 전에 감시를 끝낸다.
 
 이 예제는 본문을 모두 읽는 JSON API를 전제로 한다. 대용량 업로드나 다른 코드가 동시에 `receive()`를 읽는 스트리밍 경로에는 그대로 붙이기 어렵다.
 
@@ -175,9 +174,17 @@ def run_batch(prompts: list[str]):
 
 FastAPI의 동기 라우터는 AnyIO 작업 스레드에서 실행된다. [AnyIO가 실행 문맥을 복사](https://anyio.readthedocs.io/en/stable/threads.html#context-propagation)해 주므로 안쪽 함수도 같은 요청 이벤트를 읽을 수 있다. 실행기는 이 스레드에서 `anyio.from_thread.run`으로 이벤트 루프에 비동기 작업을 맡기고 결과를 기다린다. `batch()`와 `abatch()`가 같은 내부 함수 `_abatch_once()`에서 만나는 지점이다.
 
+### 비동기 라우터 중간에 동기 서비스가 있다면
+
+비동기 DB 조회를 마친 뒤 pandas로 문서를 정리하고, 다른 모듈의 동기 함수가 모델을 호출하는 경우를 보자. 라우터가 그 함수를 직접 호출하면 이벤트 루프가 묶여 그동안 연결 종료를 감시하는 작업도 실행되지 못한다.
+
+[혼합 호출 예제](https://github.com/sungreong/llm-batch-runner/blob/main/src/demo/mixed.py)에서는 조회한 값만 `await run_in_threadpool(sync_analysis, rows, strip=True)`로 넘긴다. 그 안의 동기 함수는 평소대로 `runner.batch()`를 호출한다. 모델까지 비동기라면 pandas 처리만 스레드로 보내고 `await runner.abatch()`를 호출한다. 두 경로 모두 DB 저장과 커밋 전에 취소 여부를 다시 확인한다.
+
+[라우터 등록 예제](https://github.com/sungreong/llm-batch-runner/blob/main/src/demo/api.py)에서는 배치 라우터와 혼합 처리 라우터를 묶어 상위 라우터에만 감시를 붙인다. 상태 조회는 따로 등록한다. 기존 서비스가 `lifespan`에서 라우터를 등록한다면 `yield` 전에 같은 등록 함수를 호출하면 된다.
+
 ### 다시 8건을 보내고 연결을 끊어 봤다
 
-같은 FastAPI 앱에 동기 라우터 네 개를 만들고 호출 방식을 바꿔 비교했다. 실험에는 Uvicorn, LangChain Core 1.2.17, `ChatOpenAI`를 사용했다. 모델로 나가는 HTTP 전송만 `httpx.MockTransport`로 대체했다.
+같은 FastAPI 앱에 동기 경로 다섯 개를 만들고 호출 방식을 바꿔 비교했다. 실험에는 Uvicorn, FastAPI 0.116.1, LangChain Core 1.2.18, `ChatOpenAI`를 사용했다. 모델로 나가는 HTTP 전송만 `httpx.MockTransport`로 대체했다.
 
 ![순수 LangChain은 취소 후 6건을 더 보냈고 요청별 취소를 연결한 실행기는 추가 전송이 없었다.](images/12-cancel.webp)
 
@@ -186,6 +193,7 @@ FastAPI의 동기 라우터는 AnyIO 작업 스레드에서 실행된다. [AnyIO
 | 순수 `llm.batch()` | 6 | 8 |
 | 연결 종료 감시만 붙인 `llm.batch()` | 6 | 8 |
 | 네 건씩 나눠 묶음 시작 전에 확인 | 2 | 4 |
+| 감시 없이 호출한 `runner.batch()` | 6 | 8 |
 | 요청별 취소를 연결한 `runner.batch()` | 0 | 2 |
 
 첫 두 줄이 같은 이유가 중요하다. 연결 종료를 알아차린 코드와 다음 호출을 실행하는 코드가 서로 신호를 주고받아야 결과가 달라진다. 마지막 줄은 종료 신호가 3번 시작 전에 도착한 경우다. 실제 서비스에서 프록시나 네트워크 때문에 신호가 늦게 오면 이미 더 많은 호출이 시작됐을 수 있다.
@@ -569,13 +577,14 @@ Get-Content -Raw docs/reproduce.py |
     docker compose exec -T api python -
 ```
 
-`/plain`은 순수 LangChain 호출, `/baseline`은 연결 감시만 추가한 호출이다. `/chunk-check`는 묶음 시작 전 확인, `/wrapped`는 요청별 취소를 적용한 경로다. `after`는 클라이언트 취소 후 추가로 시작한 호출 수이고, `cancelled`는 모의 HTTP 전송 도중 취소를 받은 호출 수다.
+`/plain`은 순수 LangChain 호출, `/baseline`은 연결 감시만 추가한 호출이다. `/chunk-check`는 묶음 시작 전 확인, `/no-watch`와 `/wrapped`는 같은 실행기를 쓰되 후자에만 상위 라우터에서 요청별 취소를 적용했다. `after`는 클라이언트 취소 후 추가로 시작한 호출 수이고, `cancelled`는 모의 HTTP 전송 도중 취소를 받은 호출 수다.
 
 | 경로 | total | after | cancelled |
 | --- | ---: | ---: | ---: |
 | `/plain` | 8 | 6 | 0 |
 | `/baseline` | 8 | 6 | 0 |
 | `/chunk-check` | 4 | 2 | 0 |
+| `/no-watch` | 8 | 6 | 0 |
 | `/wrapped` | 2 | 0 | 2 |
 
 500건 실험과 실패 재처리 비교도 같은 컨테이너에서 실행할 수 있다. 두 스크립트 모두 모의 모델을 사용한다.

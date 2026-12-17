@@ -1,10 +1,10 @@
 """FastAPI 일반 JSON API에 적용하는 예시:
 
-    from fastapi import APIRouter, Depends
+    from fastapi import APIRouter
     from llm_runner.runner_core import LangChainRetryRunnerV2
-    from llm_runner.fastapi_batch import stop_on_disconnect
+    from llm_runner.fastapi_batch import disconnect_dependency
 
-    router = APIRouter(dependencies=[Depends(stop_on_disconnect, scope="function")])
+    router = APIRouter(dependencies=[disconnect_dependency()])
     runner = LangChainRetryRunnerV2(llm, request_timeout_seconds=30, global_max_concurrency=3)
 
     def service(items):
@@ -23,8 +23,8 @@
 
     # app.include_router(router)
 
-FastAPI >= 0.121, AnyIO 4, asyncio. 기존 라우터의 dependencies에 한 번만 추가.
-이미 등록한 라우터라면 include_router(..., dependencies=[...])에도 적용 가능.
+FastAPI 0.116.1, AnyIO 4, asyncio. 기존 라우터의 dependencies에 한 번만 추가.
+기존 라우터를 처음 포함할 때 include_router(..., dependencies=[...])에도 적용 가능.
 일반 JSON 요청 전용. 본문 전체를 메모리에 캐시하므로 대용량 업로드, 폼,
 스트리밍, 다른 receive 소비자(기존 request.is_disconnected 콜백 포함)와 혼용 금지.
 stop_on_disconnect가 적용된 FastAPI def 경로에서는 Runner의 batch와 invoke가
@@ -42,11 +42,12 @@ AnyIO 작업 스레드에서 청크별 비동기 실행을 요청합니다. 동�
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Protocol
 
 import anyio
-from fastapi import HTTPException, Request
+from fastapi import Depends, HTTPException, Request
 
 if __package__:
     from . import runner_runtime as runtime
@@ -67,7 +68,7 @@ class _FastAPIRequest(runtime.RequestStop):
 
 
 async def stop_on_disconnect(request: Request) -> AsyncIterator[None]:
-    """Use Depends(stop_on_disconnect, scope="function") on JSON routes."""
+    """Register with disconnect_dependency() on JSON routes."""
     await request.body()
     event = _FastAPIRequest()
     scope = anyio.CancelScope()
@@ -99,6 +100,13 @@ async def stop_on_disconnect(request: Request) -> AsyncIterator[None]:
                 (result,) = await asyncio.gather(watcher, return_exceptions=True)
                 if isinstance(result, Exception):
                     runtime.log.error("연결 종료 감시 실패", exc_info=result)
+
+
+def disconnect_dependency():
+    """End the JSON watcher before sending the response on FastAPI 0.121+."""
+    if "scope" in inspect.signature(Depends).parameters:
+        return Depends(stop_on_disconnect, scope="function")
+    return Depends(stop_on_disconnect)
 
 
 class _DisconnectRequest(Protocol):

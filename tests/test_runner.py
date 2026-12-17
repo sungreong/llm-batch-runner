@@ -111,7 +111,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
                 created.append((runner, current_request()))
                 return runner
 
-            with patch.object(api, "make_runner", side_effect=record_runner):
+            with patch.object(api.routes, "make_runner", side_effect=record_runner):
                 for path in ("/batch", "/abatch"):
                     response = await client.post(path, json={"prompts": ["hello"]})
                     self.assertEqual(response.json()["results"], ["mock.ainvoke: hello"])
@@ -186,3 +186,84 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
             self.assertEqual(await asyncio.wait_for(job, 10), groups)
             self.assertEqual((started, peak, active), (500, 100, 0))
+
+    async def test_mixed_routes_keep_original_indices(self):
+        from demo.api import app
+
+        with patch("demo.settings._MODEL", MockModel(2)), patch.dict(
+            os.environ, {"FAILED_BATCH_RETRIES": "1"}
+        ):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                for mode in ("sync", "async"):
+                    result = await client.post(
+                        "/mixed", params={"mode": mode},
+                        json={"prompts": ["  A  ", "[fail]", "A"]},
+                    )
+                    self.assertEqual(result.raise_for_status().json(), {
+                        "status": "partial_failure",
+                        "results": ["mock.ainvoke: A", None, "mock.ainvoke: A"],
+                        "failed_indices": [1],
+                    })
+
+    async def test_mixed_disconnect_cancels_before_save(self):
+        from demo.api import app
+
+        for mode in ("sync", "async"):
+            started = asyncio.Event()
+            stopped = asyncio.Event()
+            calls = []
+
+            class SlowModel:
+                async def ainvoke(self, prompt, **kwargs):
+                    calls.append(prompt)
+                    started.set()
+                    try:
+                        await asyncio.sleep(10)
+                    finally:
+                        stopped.set()
+
+            body = b'{"prompts":["first","second"]}'
+            incoming = asyncio.Queue()
+            incoming.put_nowait({"type": "http.request", "body": body, "more_body": False})
+
+            async def send(message):
+                pass
+
+            scope = {
+                "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
+                "method": "POST", "scheme": "http", "path": "/mixed",
+                "query_string": f"mode={mode}".encode(),
+                "headers": [(b"content-type", b"application/json")],
+            }
+            with patch("demo.settings._MODEL", SlowModel()), patch.dict(
+                os.environ, {"BATCH_CONCURRENCY": "1"}
+            ), patch("demo.mixed.save_results") as save:
+                async with asyncio.timeout(4):
+                    job = asyncio.create_task(app(scope, incoming.get, send))
+                    await started.wait()
+                    incoming.put_nowait({"type": "http.disconnect"})
+                    await job
+                self.assertTrue(stopped.is_set())
+                self.assertEqual(calls, ["first"])
+                save.assert_not_awaited()
+
+    async def test_lifespan_routes_and_dependency_scope(self):
+        from demo.api import lifespan_app as app
+        from llm_runner.fastapi_batch import stop_on_disconnect
+
+        for _ in range(2):
+            async with app.router.lifespan_context(app):
+                for path in ("/batch", "/abatch", "/mixed", "/health"):
+                    matches = [r for r in app.routes if r.path == path]
+                    self.assertEqual(len(matches), 1)
+                    deps = matches[0].dependant.dependencies
+                    count = sum(d.call is stop_on_disconnect for d in deps)
+                    self.assertEqual(count, 0 if path == "/health" else 1)
+                with patch("demo.settings._MODEL", MockModel(1)):
+                    async with httpx.AsyncClient(
+                        transport=httpx.ASGITransport(app=app), base_url="http://test"
+                    ) as client:
+                        result = await client.post("/mixed", json={"prompts": ["A"]})
+                        self.assertEqual(result.raise_for_status().json()["results"], ["mock.ainvoke: A"])

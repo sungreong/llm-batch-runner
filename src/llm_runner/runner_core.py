@@ -548,7 +548,7 @@ def batch_invoke_with_retries(
     llm: Any,
     prompts: Sequence[Any] | _Chunk,
     *,
-    request_id_prefix: str = "GAI-VE-BATCH-CCC-TEST-SUMMARY-",
+    request_id_prefix: str = "batch-",
     max_concurrency: int = 5,
     max_retries: int = 2,
     retry_delay_seconds: float = 1.0,
@@ -1102,7 +1102,7 @@ async def ainvoke_with_retries(
     prompt: Any,
     *,
     request_id: str | None = None,
-    request_id_prefix: str = "GAI-VE-BATCH-CCC-TEST-SUMMARY-",
+    request_id_prefix: str = "batch-",
     max_retries: int = 2,
     retry_delay_seconds: float = 1.0,
     backoff_multiplier: float = 2.0,
@@ -1187,7 +1187,7 @@ async def abatch_invoke_with_retries(
     llm: Any,
     prompts: Sequence[Any] | _Chunk,
     *,
-    request_id_prefix: str = "GAI-VE-BATCH-CCC-TEST-SUMMARY-",
+    request_id_prefix: str = "batch-",
     max_concurrency: int = 5,
     max_retries: int = 2,
     retry_delay_seconds: float = 1.0,
@@ -1330,7 +1330,7 @@ class LangChainRetryRunnerV2(Generic[T]):
     """
 
     runnable: Any
-    request_id_prefix: str = "GAI-VE-BATCH-CCC-TEST-SUMMARY-"
+    request_id_prefix: str = "batch-"
     max_concurrency: int = 5
     max_retries: int = 2
     retry_delay_seconds: float = 1.0

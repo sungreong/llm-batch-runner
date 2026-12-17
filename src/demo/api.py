@@ -1,82 +1,42 @@
-"""FastAPI entry point. Per-call runners share one model and limiter per process."""
+"""Compose uses app. Use lifespan_app for startup-time registration instead."""
 
-import asyncio
+from contextlib import asynccontextmanager
 
-from fastapi import APIRouter, Depends, FastAPI
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, FastAPI
 
-from llm_runner.fastapi_batch import stop_on_disconnect
-from llm_runner.runner_core import BatchExecutionError
+from llm_runner.fastapi_batch import disconnect_dependency
 
-from .settings import BACKEND, GLOBAL_MAX_CONCURRENCY, configure_logging, make_runner
+from . import routes
+from .routes import process_groups as process_groups
+from .settings import configure_logging
 
 configure_logging()
+
+
+def register_routes(app: FastAPI):
+    # 동일 앱의 lifespan이 여러 번 시작돼도 경로를 중복 등록하지 않는다.
+    if getattr(app.state, "routes_registered", False):
+        return
+    # 일반 JSON 배치 경로만 묶고 상위 라우터에서 감시를 한 번 적용한다.
+    jobs = APIRouter(dependencies=[disconnect_dependency()])
+    jobs.include_router(routes.batch_router)
+    jobs.include_router(routes.mixed_router)
+    app.include_router(jobs)
+    app.include_router(routes.health_router)
+    app.state.routes_registered = True
+    app.openapi_schema = None
+
+
+# 사례 1. 앱 생성 시 등록한다. Compose의 기본 진입점이다.
 app = FastAPI(title="LLM Runner · Batch API")
-router = APIRouter(dependencies=[Depends(stop_on_disconnect, scope="function")])
+register_routes(app)
 
 
-class BatchInput(BaseModel):
-    prompts: list[str] = Field(min_length=1, examples=[["첫 번째 질문", "두 번째 질문"]])
+# 사례 2. 기존 서비스에서 시작 시 라우터를 등록한다면 yield 전에 호출한다.
+@asynccontextmanager
+async def lifespan(application: FastAPI):
+    register_routes(application)
+    yield
 
 
-class BatchOutput(BaseModel):
-    status: str
-    results: list[str | None]
-    failed_indices: list[int]
-
-
-def response(results, failed=None):
-    indices = failed or []
-    status = "success"
-    if indices:
-        status = "failed" if len(indices) == len(results) else "partial_failure"
-    return BatchOutput(status=status, results=results, failed_indices=indices)
-
-
-def service(prompts):
-    # This ordinary sync function does not need a Request argument.
-    runner = make_runner()
-    return runner.batch(prompts)
-
-
-async def async_service(prompts):
-    runner = make_runner()
-    return await runner.abatch(prompts)
-
-
-async def process_groups(groups: list[list[str]]):
-    """Run independent batches in one service call, retaining input group order."""
-    return await asyncio.gather(*(async_service(group) for group in groups))
-
-
-@router.post("/batch", response_model=BatchOutput)
-def sync_batch(data: BatchInput):
-    """동기 API에서 내부 비동기 실행. HTTP 200 응답의 status와 failed_indices를 확인하세요."""
-    try:
-        return response(service(data.prompts))
-    except BatchExecutionError as exc:
-        return response(exc.results, exc.failed_indices)
-
-
-@router.post("/abatch", response_model=BatchOutput)
-async def async_batch(data: BatchInput):
-    """비동기 API에서 직접 abatch 실행. 항목별 실패를 결과와 함께 반환합니다."""
-    try:
-        return response(await async_service(data.prompts))
-    except BatchExecutionError as exc:
-        return response(exc.results, exc.failed_indices)
-
-
-@app.get("/health")
-async def health():
-    """Checks the API process without calling the model."""
-    runner = make_runner()
-    return {
-        "backend": BACKEND,
-        "global_max_concurrency": GLOBAL_MAX_CONCURRENCY,
-        "max_concurrency": runner.max_concurrency,
-        "batch_chunk_size": runner.batch_chunk_size,
-    }
-
-
-app.include_router(router)
+lifespan_app = FastAPI(title="LLM Runner · Lifespan API", lifespan=lifespan)

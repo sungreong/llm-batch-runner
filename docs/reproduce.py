@@ -6,15 +6,15 @@ import time
 
 import httpx
 import uvicorn
-from fastapi import Depends, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from langchain_openai import ChatOpenAI
 
-from llm_runner.fastapi_batch import should_stop, stop_on_disconnect
+from llm_runner.fastapi_batch import disconnect_dependency, should_stop
 from llm_runner.runner_core import LangChainRetryRunnerV2
 from llm_runner.runner_runtime import CallLimiter
 
 app = FastAPI()
-watch = [Depends(stop_on_disconnect, scope="function")]
+watch = [disconnect_dependency()]
 prompts = [str(i) for i in range(8)]
 started = []
 cancelled = []
@@ -79,11 +79,20 @@ def chunk_check(request: Request):
     return "done"
 
 
-@app.get("/wrapped", dependencies=watch)
+batch_router = APIRouter()
+
+
+@batch_router.get("")
 def wrapped():
     runner = make_runner()
     runner.batch(prompts)
     return "done"
+
+
+parent = APIRouter()
+parent.include_router(batch_router, prefix="/no-watch")
+parent.include_router(batch_router, prefix="/wrapped", dependencies=watch)
+app.include_router(parent)
 
 
 async def main():
@@ -100,6 +109,7 @@ async def main():
                     ("/plain", (8, 0)),
                     ("/baseline", (8, 0)),
                     ("/chunk-check", (4, 0)),
+                    ("/no-watch", (8, 0)),
                     ("/wrapped", (2, 2)),
                 ]:
                     started.clear()

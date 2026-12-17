@@ -5,9 +5,9 @@ import socket
 import httpx
 from langchain_core.runnables import RunnableLambda
 import uvicorn
-from fastapi import Depends, FastAPI
+from fastapi import FastAPI
 
-from llm_runner.fastapi_batch import stop_on_disconnect
+from llm_runner.fastapi_batch import disconnect_dependency
 from llm_runner.runner_core import LangChainRetryRunnerV2
 from llm_runner.runner_runtime import CallLimiter
 
@@ -46,7 +46,7 @@ async def scenario(count, mode):
     runnable = RunnableLambda(model.ainvoke)
     capacity = 500 if plain or mode == "private" else 100
     limiter = CallLimiter(100)
-    app = FastAPI(dependencies=[] if plain else [Depends(stop_on_disconnect, scope="function")])
+    app = FastAPI(dependencies=[] if plain else [disconnect_dependency()])
 
     @app.post("/abatch")
     async def run(items: list[str]):
