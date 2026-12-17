@@ -62,6 +62,10 @@ h2{font-size:24px}.row{align-items:stretch;flex-direction:column;gap:14px}.panel
 section{margin-bottom:44px}.count{font-size:21px}.tabs button{padding:7px 10px;font-size:14px}pre{font-size:13px;padding:16px}.note{padding:12px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.diagram{margin:22px 0}
+.diagram img{display:block;width:100%;height:auto;border-radius:15px;border:1px solid #d7e2dd;cursor:zoom-in}
+.diagram figcaption{font-size:15px;color:#526862;margin:10px 0}
+.diagram .link{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -119,12 +123,26 @@ section{margin-bottom:44px}.count{font-size:21px}.tabs button{padding:7px 10px;f
 <article><b>01</b><h3>FastAPI가 종료를 감지합니다</h3><p>요청 A의 감시 작업이 <code>http.disconnect</code>를 받으면 A의 취소 신호를 켭니다. 동시에 실행 중인 요청 B의 신호는 그대로입니다.</p></article>
 <article><b>02</b><h3>안쪽 함수도 신호를 읽습니다</h3><p><code>ContextVar</code>에 요청별 신호를 담습니다. AnyIO 작업 스레드에서도 같은 신호를 읽기 때문에 함수마다 Request를 전달할 필요가 없습니다.</p></article>
 <article><b>03</b><h3>다음 호출을 막습니다</h3><p>실행기가 대기 중인 문서 전송을 막고 진행 중인 비동기 작업에 취소를 요청합니다. 모델 서버에 이미 도착한 추론은 계속될 수 있습니다.</p></article>
-</div></section>
+</div>
+<figure class="diagram" id="disconnect">
+<a href="images/26-disconnect.svg" target="_blank" rel="noopener" aria-label="공유 한도 2건에서 요청 A의 연결을 끊으면 남은 6건을 전송하지 않고 요청 B의 2건이 완료되는 실험 크게 보기"><img src="images/26-disconnect.svg" width="1280" height="760" loading="lazy" alt="공유 한도 2건에서 요청 A의 연결을 끊으면 남은 6건을 전송하지 않고 요청 B의 2건이 완료되는 실험"></a>
+<figcaption>모의 모델로 측정한 결과입니다. 이미 전송한 요청의 추론이 실제 모델 서버에서도 중단되는지는 별도로 확인해야 합니다. <a class="link" href="images/26-disconnect.svg" target="_blank" rel="noopener">크게 보기 ↗</a></figcaption>
+</figure>
+</section>
 <section id="guide"><div class="eyebrow">03 &nbsp; / &nbsp; 적용 방법</div>
 <h2>내 코드에서는 어디를 바꿔야 할까?</h2>
 <p>먼저 배치 경로에 연결 감시를 한 번 등록하세요. 그다음 서비스 구조에 맞는 예제를 선택하세요.</p>
+<figure class="diagram" id="paths">
+<a href="images/24-call-paths.svg" target="_blank" rel="noopener" aria-label="비동기 라우터에서 동기 서비스, 비동기 서비스, 동기 안의 비동기 서비스를 호출하는 세 경로 크게 보기"><img src="images/24-call-paths.svg" width="1280" height="760" loading="lazy" alt="비동기 라우터에서 동기 서비스, 비동기 서비스, 동기 안의 비동기 서비스를 호출하는 세 경로"></a>
+<figcaption>동기 서비스를 유지하려면 첫 번째 경로를, 처음부터 비동기로 호출할 수 있다면 두 번째 경로를 선택하세요. 세 번째는 동기 함수가 내부에서 비동기 결과를 받아야 할 때 사용합니다. <a class="link" href="images/24-call-paths.svg" target="_blank" rel="noopener">크게 보기 ↗</a></figcaption>
+</figure>
 <div class="tabs" id="tabs"></div>
-<p id="hint"></p><pre id="sample"></pre>
+<p id="hint"></p>
+<div id="nestedDiagram" hidden><figure class="diagram" id="nested-flow">
+<a href="images/25-nested.svg" target="_blank" rel="noopener" aria-label="process에서 작업 스레드의 process_v1으로 진입한 뒤 process_v1_v1을 원래 이벤트 루프에서 실행하는 순서 크게 보기"><img src="images/25-nested.svg" width="1280" height="760" loading="lazy" alt="process에서 작업 스레드의 process_v1으로 진입한 뒤 process_v1_v1을 원래 이벤트 루프에서 실행하는 순서"></a>
+<figcaption>동기 함수는 작업 스레드에서 결과를 기다립니다. 그동안 이벤트 루프는 모델 응답과 클라이언트 연결 종료를 처리할 수 있습니다. <a class="link" href="images/25-nested.svg" target="_blank" rel="noopener">크게 보기 ↗</a></figcaption>
+</figure></div>
+<pre id="sample"></pre>
 <div class="row"><a id="source" class="link">전체 코드 보기 ↗</a><button id="copy">코드 복사</button></div>
 </section>
 <section class="panel">
@@ -246,15 +264,16 @@ for(const [label,hint,file,code,mode] of samples){
  choose(el('tabs'),b)
  el('sample').textContent=code
  el('hint').textContent=hint
+ el('nestedDiagram').hidden=mode!=='nested'
  el('source').href='https://github.com/sungreong/llm-batch-runner/blob/main/src/demo/'+file
  el('copy').textContent='코드 복사'
  }
  el('tabs').append(b)
 }
-const nested = location.hash === '#nested'
+const nested = ['#nested','#nested-flow'].includes(location.hash)
 const selected = nested && [...el('tabs').children].find(b=>b.dataset.mode==='nested')
 ;(selected || el('tabs').firstChild).click()
-if(nested) el('guide').scrollIntoView({behavior:'instant'})
+if(nested) el('tabs').scrollIntoView({behavior:'instant'})
 el('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(el('sample').textContent);el('copy').textContent='복사 완료'}
  catch{el('copy').textContent='코드를 직접 선택해 복사하세요'}

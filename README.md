@@ -49,11 +49,18 @@ app.include_router(routes.health_router)  # /health는 감시 제외
 docker compose run --rm -p 127.0.0.1:18081:8000 api python -m uvicorn demo.api:lifespan_app --host 0.0.0.0 --port 8000
 ```
 
+### 내 서비스에 맞는 호출 방식 고르기
+
+[![비동기 라우터에서 동기 서비스, 비동기 서비스, 동기 안의 비동기 서비스를 호출하는 세 경로](docs/images/24-call-paths.svg)](docs/images/24-call-paths.svg)
+
+동기 서비스를 유지하려면 첫 번째 경로를, 처음부터 비동기로 호출할 수 있다면 두 번째 경로를 선택하세요. 세 번째는 동기 함수가 내부에서 비동기 결과를 받아야 할 때 사용합니다.
+
 | 호출하는 함수 | 실행 방법 |
 | --- | --- |
 | FastAPI `def` → 동기 함수 여러 단계 | 서비스에서 `make_runner().batch(prompts)`를 호출합니다. FastAPI가 라우터를 작업 스레드에서 실행합니다. |
 | `async def` → 비동기 모델 | `await make_runner().abatch(prompts)`를 호출합니다. |
 | `async def` → 기존 동기 함수 안에서 배치 | 오래 걸리는 동기 함수만 `await run_in_threadpool(func, rows, strip=True)`로 실행합니다. DB 세션은 원래 실행 문맥에 둡니다. |
+| 동기 서비스 → 비동기 함수 | [POST /nested](src/demo/nested_routes.py) 예제처럼 AnyIO 작업 스레드에서 `anyio.from_thread.run`으로 결과를 받습니다. |
 | 스크립트 | HTTP 감시 없이 실행합니다. HTTP 클라이언트 스크립트의 Ctrl+C는 서버가 연결 종료를 받아야 감지됩니다. |
 
 ### 버전별 설정과 확인
@@ -110,6 +117,10 @@ Invoke-RestMethod -Uri "http://127.0.0.1:18080/nested" -Method Post -ContentType
 
 `async process → def process_v1 → async process_v1_v1` 구조입니다. [브라우저에서 중첩 호출 예제 열기](https://sungreong.github.io/llm-batch-runner/#nested)
 
+[![process에서 작업 스레드의 process_v1으로 진입한 뒤 process_v1_v1을 원래 이벤트 루프에서 실행하는 순서](docs/images/25-nested.svg)](docs/images/25-nested.svg)
+
+동기 함수는 작업 스레드에서 결과를 기다립니다. 그동안 이벤트 루프는 모델 응답과 클라이언트 연결 종료를 처리할 수 있습니다.
+
 아래 코드는 [실행 예제](src/demo/mixed.py)의 중첩 호출 부분입니다.
 
 ```python
@@ -145,6 +156,12 @@ async def process_v1_v1(*, prompts):
 **더 단순하게 처리할 수 있는 경우**  동기 함수에서 `runner.batch()`만 쓴다면 직접 전환할 필요가 없습니다. 호출 경로가 모두 비동기라면 `await`로 연결하세요.
 
 **AnyIO worker thread 오류가 뜬다면** `process`에서 `process_v1(rows, strip=True)`를 직접 호출했는지 확인하세요. 이 예제처럼 별도 토큰 없이 `anyio.from_thread.run`을 쓰려면 AnyIO 작업 스레드에서 호출해야 합니다. `asyncio.to_thread`나 일반 스레드 풀로는 이 조건을 충족하지 못합니다.
+
+### A가 연결을 끊으면 대기하던 B는 어떻게 될까요?
+
+[![공유 한도 2건에서 요청 A의 연결을 끊으면 남은 6건을 전송하지 않고 요청 B의 2건이 완료되는 실험](docs/images/26-disconnect.svg)](docs/images/26-disconnect.svg)
+
+모의 모델로 측정한 결과입니다. 이미 전송한 요청의 추론이 실제 모델 서버에서도 중단되는지는 별도로 확인해야 합니다.
 
 [연결 종료 테스트](tests/test_nested_async.py)는 공유 한도 2개를 요청 A가 사용 중일 때 요청 B를 시작합니다. A의 연결을 끊으면 진행 중인 모의 호출 2건이 취소되고, 남은 6건은 전송되지 않으며 B는 두 건 모두 완료됩니다.
 
