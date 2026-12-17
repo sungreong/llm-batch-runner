@@ -94,7 +94,11 @@ FastAPI 0.116.1, LangChain 1.1.3, langchain-core 1.2.18, langchain-openai 1.1.9,
 | `/mixed?mode=async` | `execute`가 비동기 서비스를 기다립니다. pandas만 작업 스레드에서 처리하고 `await runner.abatch()`를 실행합니다. |
 | `/mixed?mode=nested` | 기존 동기 함수 `process_v1`에서 비동기 함수 `process_v1_v1`의 결과가 필요합니다. AnyIO 작업 스레드에서 이벤트 루프로 돌아가 `await runner.abatch()`를 실행합니다. |
 
-### 동기 함수 안에서 비동기 함수의 결과가 필요할 때
+### 기존 동기 비즈니스 로직을 유지해야 하는 경우
+
+여러 서비스가 동기 함수 `process_v1`을 함께 쓰고 있어 이를 `async def`로 바꾸면 호출부까지 모두 수정해야 한다고 가정합니다. 이때 안쪽의 LLM 함수만 비동기로 호출해야 한다면 `mode=nested`를 선택하세요.
+
+`process_v1`의 동기 선언과 pandas 전처리는 유지합니다. 바꾸는 곳은 두 군데입니다. 바깥의 `process`에서 `run_in_threadpool`로 진입하고, 안쪽의 `process_v1`에서 `anyio.from_thread.run`으로 비동기 결과를 받습니다. 같은 호출 경로를 쓰는 다른 진입점도 AnyIO 작업 스레드에서 실행되는지 확인하세요.
 
 `async process → def process_v1 → async process_v1_v1` 구조입니다. [브라우저에서 중첩 호출 예제 열기](https://sungreong.github.io/llm-batch-runner/#nested)
 
@@ -130,7 +134,7 @@ async def process_v1_v1(*, prompts):
 2. `process_v1`은 pandas 처리를 마친 뒤 `anyio.from_thread.run`으로 비동기 함수를 원래 이벤트 루프에 예약하고 결과를 기다립니다. `partial`은 키워드 인자 `prompts`를 전달합니다.
 3. `process_v1_v1`이 `abatch`를 기다립니다. 완료되면 결과가 동기 함수로 돌아가고, 이어서 `process`가 결과를 받습니다.
 
-**언제 이 방식이 필요할까요?** 동기 함수를 유지하면서 그 안에서 비동기 호출 결과를 바로 써야 할 때 사용합니다. 동기 함수에서 `runner.batch()`만 쓴다면 직접 전환할 필요가 없습니다. 호출 경로가 모두 비동기라면 `await`로 연결하세요.
+**더 단순하게 처리할 수 있는 경우**  동기 함수에서 `runner.batch()`만 쓴다면 직접 전환할 필요가 없습니다. 호출 경로가 모두 비동기라면 `await`로 연결하세요.
 
 **AnyIO worker thread 오류가 뜬다면** `process`에서 `process_v1(rows, strip=True)`를 직접 호출했는지 확인하세요. 이 예제처럼 별도 토큰 없이 `anyio.from_thread.run`을 쓰려면 AnyIO 작업 스레드에서 호출해야 합니다. `asyncio.to_thread`나 일반 스레드 풀로는 이 조건을 충족하지 못합니다.
 

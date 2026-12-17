@@ -203,7 +203,7 @@ def service(prompts):
 
 async def async_service(prompts):
     return await make_runner().abatch(prompts)`],
-['동기 안에서 비동기 호출','/mixed?mode=nested · process → process_v1 → process_v1_v1 순서로 실행합니다. 동기 함수를 유지하면서 비동기 결과가 필요할 때 사용하세요. run_in_threadpool이 AnyIO 작업 스레드를 만들고, from_thread.run이 비동기 함수를 원래 이벤트 루프에서 실행합니다.','mixed.py',`from functools import partial
+['동기 안에서 비동기 호출','/mixed?mode=nested · 기존 비즈니스 로직 때문에 process_v1을 동기 함수로 유지하면서 안쪽의 process_v1_v1만 비동기로 호출해야 할 때 선택하세요. 기존 전처리는 그대로 두고, process에서 run_in_threadpool로 작업 스레드에 진입한 뒤 process_v1에서 anyio.from_thread.run으로 결과를 받습니다. 호출 경로 전체를 비동기로 바꿀 수 있다면 await로 연결하는 편이 간단합니다.','mixed.py',`from functools import partial
 
 import anyio
 from starlette.concurrency import run_in_threadpool
