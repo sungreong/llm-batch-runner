@@ -2,9 +2,11 @@
 
 import inspect
 from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import aiosqlite
+import anyio
 import pandas as pd
 from starlette.concurrency import run_in_threadpool
 
@@ -48,6 +50,21 @@ async def async_analysis(rows, *, strip):
     return await make_runner().abatch(prompts)
 
 
+async def process(rows, *, strip=True):
+    return await run_in_threadpool(process_v1, rows, strip=strip)
+
+
+def process_v1(rows, *, strip):
+    prompts = prepare_prompts(rows, strip=strip)
+    check_disconnect()
+    return anyio.from_thread.run(partial(process_v1_v1, prompts=prompts))
+
+
+async def process_v1_v1(*, prompts):
+    check_disconnect()
+    return await make_runner().abatch(prompts)
+
+
 async def save_results(db, results, failed_indices):
     failed = set(failed_indices)
     check_disconnect()
@@ -70,7 +87,7 @@ async def process_documents(prompts: list[str], *, mode: str):
         )
         await db.commit()
         rows = await db.execute_fetchall("SELECT idx, prompt FROM documents ORDER BY idx")
-        analyze = sync_analysis if mode == "sync" else async_analysis
+        analyze = {"sync": sync_analysis, "async": async_analysis, "nested": process}[mode]
         try:
             results = await execute(analyze, rows, strip=True)
             failed = []

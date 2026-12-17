@@ -196,7 +196,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
-                for mode in ("sync", "async"):
+                for mode in ("sync", "async", "nested"):
                     result = await client.post(
                         "/mixed", params={"mode": mode},
                         json={"prompts": ["  A  ", "[fail]", "A"]},
@@ -210,7 +210,7 @@ class RunnerTests(unittest.IsolatedAsyncioTestCase):
     async def test_mixed_disconnect_cancels_before_save(self):
         from demo.api import app
 
-        for mode in ("sync", "async"):
+        for mode in ("sync", "async", "nested"):
             started = asyncio.Event()
             stopped = asyncio.Event()
             calls = []

@@ -92,12 +92,56 @@ FastAPI 0.116.1, LangChain 1.1.3, langchain-core 1.2.18, langchain-openai 1.1.9,
 | --- | --- |
 | `/mixed?mode=sync` | `execute`가 동기 서비스를 AnyIO 작업 스레드로 보냅니다. pandas 전처리와 중첩된 `run_model()`이 이어지고 `runner.batch()`가 모델을 호출합니다. |
 | `/mixed?mode=async` | `execute`가 비동기 서비스를 기다립니다. pandas만 작업 스레드에서 처리하고 `await runner.abatch()`를 실행합니다. |
+| `/mixed?mode=nested` | 기존 동기 함수 `process_v1`에서 비동기 함수 `process_v1_v1`의 결과가 필요합니다. AnyIO 작업 스레드에서 이벤트 루프로 돌아가 `await runner.abatch()`를 실행합니다. |
+
+### 동기 함수 안에서 비동기 함수의 결과가 필요할 때
+
+`async process → def process_v1 → async process_v1_v1` 구조입니다. [브라우저에서 중첩 호출 예제 열기](https://sungreong.github.io/llm-batch-runner/#nested)
+
+아래 코드는 [실행 예제](src/demo/mixed.py)의 중첩 호출 부분입니다.
 
 ```python
-# async def 안에서 서비스 유형에 따라 호출
-analyze = sync_analysis if mode == "sync" else async_analysis
-results = await execute(analyze, rows, strip=True)
+from functools import partial
+
+import anyio
+from starlette.concurrency import run_in_threadpool
+
+from demo.mixed import prepare_prompts
+from demo.settings import make_runner
+from llm_runner.runner_runtime import check_disconnect
+
+
+async def process(rows, *, strip=True):
+    return await run_in_threadpool(process_v1, rows, strip=strip)
+
+
+def process_v1(rows, *, strip):
+    prompts = prepare_prompts(rows, strip=strip)
+    check_disconnect()
+    return anyio.from_thread.run(partial(process_v1_v1, prompts=prompts))
+
+
+async def process_v1_v1(*, prompts):
+    check_disconnect()
+    return await make_runner().abatch(prompts)
 ```
+
+1. `process`가 `run_in_threadpool`로 동기 함수를 AnyIO 작업 스레드에 맡깁니다. 그동안 이벤트 루프는 연결 종료를 감시할 수 있습니다.
+2. `process_v1`은 pandas 처리를 마친 뒤 `anyio.from_thread.run`으로 비동기 함수를 원래 이벤트 루프에 예약하고 결과를 기다립니다. `partial`은 키워드 인자 `prompts`를 전달합니다.
+3. `process_v1_v1`이 `abatch`를 기다립니다. 완료되면 결과가 동기 함수로 돌아가고, 이어서 `process`가 결과를 받습니다.
+
+**언제 이 방식이 필요할까요?** 동기 함수를 유지하면서 그 안에서 비동기 호출 결과를 바로 써야 할 때 사용합니다. 동기 함수에서 `runner.batch()`만 쓴다면 직접 전환할 필요가 없습니다. 호출 경로가 모두 비동기라면 `await`로 연결하세요.
+
+**AnyIO worker thread 오류가 뜬다면** `process`에서 `process_v1(rows, strip=True)`를 직접 호출했는지 확인하세요. 이 예제처럼 별도 토큰 없이 `anyio.from_thread.run`을 쓰려면 AnyIO 작업 스레드에서 호출해야 합니다. `asyncio.to_thread`나 일반 스레드 풀로는 이 조건을 충족하지 못합니다.
+
+[연결 종료 테스트](tests/test_nested_async.py)는 공유 한도 2개를 요청 A가 사용 중일 때 요청 B를 시작합니다. A의 연결을 끊으면 진행 중인 모의 호출 2건이 취소되고, 남은 6건은 전송되지 않으며 B는 두 건 모두 완료됩니다.
+
+```powershell
+docker compose up -d --build --wait
+docker compose exec -T api python tests/test_nested_async.py
+```
+
+### 세 가지 모드 실행하기
 
 라우터는 요청마다 임시 SQLite DB를 만들고 aiosqlite로 조회합니다. 작업 스레드에는 조회를 마친 값만 전달합니다. 모델 응답이 오면 성공 항목을 원래 위치에 저장하고 다시 조회해 반환합니다. 처리 함수가 종료되면 임시 DB가 닫힙니다.
 
@@ -105,12 +149,12 @@ results = await execute(analyze, rows, strip=True)
 
 ```powershell
 $body = @{prompts = @("  A  ", "[recover]", "[fail]", "D")} | ConvertTo-Json
-foreach ($mode in "sync", "async") {
+foreach ($mode in "sync", "async", "nested") {
     Invoke-RestMethod -Uri "http://127.0.0.1:18080/mixed?mode=$mode" -Method Post -ContentType "application/json" -Body $body
 }
 ```
 
-기본 모의 모델에서는 양쪽 모두 A의 공백을 제거하고 `[recover]`를 복구합니다. `[fail]`만 남아 `status=partial_failure`와 `failed_indices=[2]`가 돌아옵니다. 연결 종료는 `docker compose exec -T api python -m demo.client`로 재현할 수 있습니다.
+기본 모의 모델에서는 세 모드 모두 A의 공백을 제거하고 `[recover]`를 복구합니다. `[fail]`만 남아 `status=partial_failure`와 `failed_indices=[2]`가 돌아옵니다. 연결 종료는 `docker compose exec -T api python -m demo.client`로 재현할 수 있습니다.
 
 
 ## PowerShell에서 요청 보내기

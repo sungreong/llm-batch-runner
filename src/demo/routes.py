@@ -69,8 +69,8 @@ async def async_batch(data: BatchInput):
 
 
 @mixed_router.post("/mixed", response_model=BatchOutput)
-async def mixed_batch(data: BatchInput, mode: Literal["sync", "async"] = "sync"):
-    """SQLite 조회 → pandas 전처리 → 동기 또는 비동기 배치 → 성공 결과 저장."""
+async def mixed_batch(data: BatchInput, mode: Literal["sync", "async", "nested"] = "sync"):
+    """SQLite 조회 → pandas 전처리 → 동기·비동기·중첩(nested) 배치 → 성공 결과 저장."""
     results, failed = await process_documents(data.prompts, mode=mode)
     return response(results, failed)
 

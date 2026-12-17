@@ -139,6 +139,7 @@ section{margin-bottom:44px}.count{font-size:21px}.tabs button{padding:7px 10px;f
 <section id="faq"><div class="eyebrow">05 &nbsp; / &nbsp; 자주 묻는 질문</div>
 <h2>실제 서비스에 적용하기 전에</h2>
 <details open><summary>Ctrl+C를 눌러도 계속 호출됩니다. 어디부터 확인하나요?</summary><p>서버 로그에서 ‘클라이언트 연결 종료’와 ‘배치 중단’을 찾으세요. 첫 로그가 없으면 프록시를 거치지 않고 직접 호출한 뒤 감시 등록 위치를 확인하세요. 비동기 라우터에서 긴 동기 함수를 직접 실행하면 감시 작업도 멈춥니다. 첫 로그만 있다면 실행기를 거쳐 모델을 호출하는지, 같은 모듈의 요청 문맥을 쓰는지 확인하세요.</p></details>
+<details><summary>AnyIO worker thread 오류가 발생하면 어디를 고치나요?</summary><p>비동기 함수에서 동기 함수인 <code>process_v1</code>을 직접 호출하면 같은 이벤트 루프에서 실행됩니다. <code>await run_in_threadpool(process_v1, ...)</code>로 진입해야 이 예제의 <code>anyio.from_thread.run</code>이 동작합니다. 호출 경로가 전부 비동기라면 <code>await</code>만 사용하세요. <a class="link" href="https://github.com/sungreong/llm-batch-runner/blob/main/tests/test_nested_async.py">오류와 취소 재현 테스트 ↗</a></p></details>
 <details><summary>FastAPI나 LangChain 버전이 달라도 되나요?</summary><p>FastAPI 0.116.1에서는 일반 Depends를 사용합니다. 0.121.0부터 지원하는 함수 범위가 있으면 헬퍼가 자동으로 선택합니다. 0.118~0.120은 미검증입니다. FastAPI 0.116.1과 0.136.3에서 각각 LangChain 1.1.3으로 테스트했습니다. <a class="link" href="https://github.com/sungreong/llm-batch-runner#readme">패키지별 조합 확인 ↗</a></p></details>
 <details><summary>한 문서가 타임아웃되면 나머지도 중단되나요?</summary><p>기본 예제는 다른 문서를 계속 처리합니다. 모델 통신 제한은 60초이며 전체 배치나 대기 시간의 제한과 다릅니다. 재시도 가능한 오류는 최초 호출과 재시도 2회, 실패 문서 재처리 1라운드로 문서당 최대 6회 호출합니다. 최종 실패 위치는 응답의 <code>failed_indices</code>에서 확인하세요.</p></details>
 <details><summary>어떤 경로에 감시를 붙이면 안 되나요?</summary><p>이 예제는 일반 JSON 요청의 본문 전체를 메모리에 읽습니다. 대용량 업로드, 스트리밍, 다른 코드가 이미 수신 이벤트를 읽는 경로에는 함께 적용하지 마세요.</p></details>
@@ -202,6 +203,29 @@ def service(prompts):
 
 async def async_service(prompts):
     return await make_runner().abatch(prompts)`],
+['동기 안에서 비동기 호출','/mixed?mode=nested · process → process_v1 → process_v1_v1 순서로 실행합니다. 동기 함수를 유지하면서 비동기 결과가 필요할 때 사용하세요. run_in_threadpool이 AnyIO 작업 스레드를 만들고, from_thread.run이 비동기 함수를 원래 이벤트 루프에서 실행합니다.','mixed.py',`from functools import partial
+
+import anyio
+from starlette.concurrency import run_in_threadpool
+
+from demo.mixed import prepare_prompts
+from demo.settings import make_runner
+from llm_runner.runner_runtime import check_disconnect
+
+
+async def process(rows, *, strip=True):
+    return await run_in_threadpool(process_v1, rows, strip=strip)
+
+
+def process_v1(rows, *, strip):
+    prompts = prepare_prompts(rows, strip=strip)
+    check_disconnect()
+    return anyio.from_thread.run(partial(process_v1_v1, prompts=prompts))
+
+
+async def process_v1_v1(*, prompts):
+    check_disconnect()
+    return await make_runner().abatch(prompts)`,'nested'],
 ['DB + pandas 혼합','비동기 DB에서 읽은 값만 작업 스레드로 보냅니다. 동기 서비스가 pandas 전처리와 중첩된 모델 호출을 맡습니다. 저장과 실패 처리는 전체 코드에서 확인하세요.','mixed.py',`from starlette.concurrency import run_in_threadpool
 from demo.mixed import sync_analysis
 
@@ -213,9 +237,10 @@ async def analyze(db):
 function choose(parent,button){
  for(const child of parent.children)child.setAttribute('aria-pressed',String(child===button))
 }
-for(const [label,hint,file,code] of samples){
+for(const [label,hint,file,code,mode] of samples){
  const b=document.createElement('button')
  b.textContent=label
+ if(mode) b.dataset.mode=mode
  b.onclick=()=>{
  choose(el('tabs'),b)
  el('sample').textContent=code
@@ -225,7 +250,10 @@ for(const [label,hint,file,code] of samples){
  }
  el('tabs').append(b)
 }
-el('tabs').firstChild.click()
+const nested = location.hash === '#nested'
+const selected = nested && [...el('tabs').children].find(b=>b.dataset.mode==='nested')
+;(selected || el('tabs').firstChild).click()
+if(nested) el('guide').scrollIntoView({behavior:'instant'})
 el('copy').onclick=async()=>{
  try{await navigator.clipboard.writeText(el('sample').textContent);el('copy').textContent='복사 완료'}
  catch{el('copy').textContent='코드를 직접 선택해 복사하세요'}
