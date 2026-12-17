@@ -2,6 +2,8 @@
 
 Docker Compose로 API 서버 한 개를 실행합니다. 기본값은 외부 API 요청이나 GPU가 필요 없는 모의 모델입니다. Docker Desktop의 Linux 컨테이너 환경에서 프로젝트 폴더로 이동해 실행하세요.
 
+[연결 종료 실험과 적용 가이드 열기](https://sungreong.github.io/llm-batch-runner/) · 브라우저에서 배치 취소와 동시 호출 한도를 비교할 수 있습니다.
+
 ## 빠른 실행
 
 ```powershell

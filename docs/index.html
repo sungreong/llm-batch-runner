@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LLM Batch Runner · FastAPI 배치 취소 실습</title>
+<meta name="description" content="클라이언트가 끊겼을 때 LangChain 배치가 계속 실행되는 이유와 FastAPI 연결 감시, 동시 호출 제한, 실패 재처리를 살펴봅니다.">
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:24px}
+body{margin:0;background:#f6f8f5;color:#152f2c;font:16px/1.7 Arial,'Malgun Gothic',sans-serif;word-break:keep-all;letter-spacing:-.025em}
+main,nav,footer{width:min(1100px,91%);margin:auto}
+header{background:white;border-bottom:1px solid #dce5df}
+nav,.row,.brand,.action,footer{display:flex;align-items:center;gap:22px}
+nav{height:74px;font-size:15px;font-weight:600;gap:32px}
+a{color:inherit;text-decoration:none}a:hover{color:#00816c;text-decoration:underline}
+.brand{margin-right:auto;font:bold 20px Arial;letter-spacing:-.7px;gap:10px}
+.git,.action,button{display:inline-flex;align-items:center;justify-content:center;gap:9px;font:inherit;font-weight:bold;cursor:pointer;padding:10px 18px;border-radius:10px;border:1px solid #cfdbd6;background:white;color:#183730}
+.git{padding:6px 14px}
+.hero{display:flex;align-items:center;justify-content:space-between;padding:56px 0 46px}
+.hero>svg{width:40%;max-width:426px}
+.eyebrow{font:bold 13px/1.7 Consolas,monospace;color:#087665;letter-spacing:1.5px;text-transform:uppercase}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(37px,4.2vw,60px);letter-spacing:-.065em;line-height:1.22;margin:15px 0 18px}
+em{color:#007b68;font-style:normal}p{color:#526862} .hero p{font-size:18px}
+h2{font-size:30px;line-height:1.32;letter-spacing:-.055em;margin:7px 0 10px}
+h3{font-size:20px;letter-spacing:-.04em;margin-bottom:8px}
+section{margin-bottom:64px}
+.panel{border:1px solid #d7e2dd;background:white;border-radius:22px;padding:32px 36px;box-shadow:0 6px 22px #183a2f06}
+.row,footer{justify-content:space-between}
+.primary{background:#007866;border-color:#007866;color:white;white-space:nowrap}
+button:hover,.action:hover{background:#edf6f3;color:#005548}
+.primary:hover{background:#005f51;color:white}
+.track{display:grid;grid-template-columns:175px 1fr 95px;gap:20px;align-items:center;padding:17px 0;border-top:1px solid #e3ebe7}
+.track strong{font-size:17px}
+small{display:block;color:#5c706b;font-size:14px}
+#tracks{margin-top:22px}
+.cells{display:grid;grid-template-columns:repeat(8,1fr);gap:7px}
+.cell{border-radius:9px;background:#eef2f1;color:#70817e;font:bold 16px/50px Consolas,monospace;text-align:center}
+.initial{background:#dfeae8;color:#264b45}
+.late{background:#ffe7de;color:#ae4223}
+.stop{background:#d9f5eb;color:#006c55}
+.count{text-align:right;font-size:24px;font-weight:bold;line-height:1.35}
+.count:first-letter{font-family:Arial}
+.note{border-radius:11px;background:#f2f7f4;padding:14px 18px;font-size:15px;margin:5px 0 13px}
+.muted{font-size:14px} .link{color:#006b59;text-decoration:underline;text-underline-offset:4px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:22px}
+.grid article{border:1px solid #d7e2dd;border-radius:16px;padding:24px;background:white}
+article b{display:block;color:#007b68;font: bold 24px/1.6 Consolas;margin-bottom:10px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:22px 0 15px}
+.tabs button{font-size:15px;padding:8px 15px}
+button[aria-pressed=true]{background:#173b35;color:white;border-color:#173b35}
+pre{background:#122e2b;color:#dcf9ed;border-radius:14px;padding:23px;overflow:auto;font:15px/1.7 Consolas,monospace;letter-spacing:0}
+code{font-family:Consolas,monospace;overflow-wrap:anywhere}
+details{border-bottom:1px solid #d6e0db;padding:17px 0}
+summary{cursor:pointer;font-size:18px;font-weight:bold}details p{margin-top:10px}
+footer{border-top:1px solid #d7e2dd;padding:30px 0 42px;flex-wrap:wrap;font-size:15px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.track{grid-template-columns:140px 1fr 75px;gap:10px}.panel{padding:24px}.hero p{font-size:16px}nav{gap:16px}}
+@media(max-width:720px){
+nav>a:not(.brand,.git){display:none}nav{height:62px}.brand{font-size:17px}.git{font-size:13px;padding:5px 10px}
+.hero{display:block;padding:34px 0 10px}.hero>svg{display:block;width:70%;margin:4px auto}h1{font-size:clamp(28px,8.3vw,44px)}
+h2{font-size:24px}.row{align-items:stretch;flex-direction:column;gap:14px}.panel{padding:20px 16px;border-radius:17px}
+.track{grid-template-columns:1fr auto;gap:10px}.cells{grid-row:2;grid-column:1/3;gap:4px}.cell{font-size:14px;line-height:39px}
+section{margin-bottom:44px}.count{font-size:21px}.tabs button{padding:7px 10px;font-size:14px}pre{font-size:13px;padding:16px}.note{padding:12px}
+}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header><nav>
+<a class="brand" href="#"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#007866"/><path d="M7 13l11-6 11 6-11 6z" fill="white"/><path d="M7 18l11 6 11-6M7 23l11 6 11-6" fill="none" stroke="#aeefdb" stroke-width="2.4"/></svg>LLM Batch Runner</a>
+<a href="#demo">취소 실험</a><a href="#guide">적용 방법</a><a href="#faq">자주 묻는 질문</a>
+<a class="git" href="https://github.com/sungreong/llm-batch-runner">GitHub ↗</a>
+</nav></header>
+<main>
+<div class="hero">
+<div><div class="eyebrow">FastAPI &nbsp; / &nbsp; LangChain</div>
+<h1>클라이언트는 끊겼는데<br><em>왜 배치는 계속 돌까?</em></h1>
+<p>FastAPI가 연결 종료를 감지해도 <code>llm.batch()</code>는 그 사실을 모릅니다.<br>남은 문서가 모델로 전송되는 과정을 직접 비교해 보세요.</p></div>
+<svg viewBox="0 0 440 300" role="img" aria-label="노트북과 서버 사이의 연결이 끊겨도 서버에는 처리할 문서가 남아 있습니다">
+<defs>
+<pattern id="dots" width="15" height="15" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.15" fill="#cadbd5"/></pattern>
+<g id="server" stroke="#12483e" stroke-width="2" stroke-linejoin="round">
+<path d="M0 38v27l76 41 81-43V36" fill="#178575"/><path d="M76 80v26l81-43V36" fill="#00564f"/><path d="M0 38L79 0l78 36-81 44z" fill="#c3f0df"/>
+<path d="M11 57l34 18" stroke="#093e39" stroke-width="5" stroke-linecap="round"/><path d="M89 84l53-28" stroke="#64daba" stroke-width="3"/>
+<circle cx="60" cy="83" r="3" fill="#adffac" stroke="none"/></g>
+<g id="paper" stroke="#216052" stroke-width="2" stroke-linejoin="round"><path fill="#fff" d="M0 20L39 0l35 18-40 21z"/><path d="M18 18l20-10m-13 14 20-10M32 26l11-5" stroke="#50b8a1"/></g>
+</defs>
+<rect x="6" y="10" width="430" height="280" rx="95" fill="url(#dots)"/>
+<path d="M23 217l97 54 82-45-96-50zm201-19 94 48 104-56-92-44z" fill="#deebe5"/>
+<use href="#server" x="245" y="125"/><use href="#server" x="245" y="90"/><use href="#server" x="245" y="55"/>
+<use href="#paper" x="286" y="66"/><use href="#paper" x="286" y="53"/><use href="#paper" x="286" y="40"/>
+<g stroke="#163f39" stroke-width="2.4" stroke-linejoin="round">
+<path d="M21 207l92 50 66-36-90-48z" fill="#91cbbb"/><path d="M21 201l92 50 66-36-90-48z" fill="#e2fff3"/>
+<path d="M89 167l-7-82 7-3 94 49-4 84z" fill="#488f82"/>
+<path d="M89 167l-7-82 94 50 3 80z" fill="#17433e"/>
+<path d="M96 160l-5-62 77 41 3 63z" fill="#e2fff3"/>
+<path d="M63 190l26-14 72 39-26 14z" fill="#7cb1a5"/><path d="M63 215l15-8 26 14-15 8z" fill="#c9e7dc"/>
+<path d="M106 130l12 13-12 3m16 8 20 11" stroke="#008971" stroke-width="4" fill="none"/>
+</g>
+<path d="M146 238q45 33 66-10m42-40q15-31 36-5" fill="none" stroke="#16453d" stroke-width="6"/>
+<g transform="translate(233 208) rotate(-46)" stroke-linecap="round" stroke-width="3">
+<path d="M-39 0h-16M39 0h16" stroke="#16453d"/><path d="M-17-5h10m-10 10h10" stroke="#17443f" stroke-width="4"/>
+<path d="M-40-9h23V9h-23zM16-9h24V9H16z" stroke="#763927" fill="#ff906b"/>
+<path d="M0-13v-10M-8-14l-6-7M8-14l6-7M0 13v10" stroke="#ee653e"/>
+</g>
+<path d="M134 95V69q0-10 10-10h84" fill="none" stroke="#57a395" stroke-width="2" stroke-dasharray="5 6"/>
+<circle cx="187" cy="59" r="15" fill="#ff794f"/><path d="M182 54l10 10m0-10-10 10" stroke="white" stroke-width="3" stroke-linecap="round"/>
+</svg></div>
+<section id="demo" class="panel">
+<div class="row"><div><div class="eyebrow">01 &nbsp; / &nbsp; 취소 실험</div><h2>문서 8건 중 2건을 보낸 순간 연결을 끊으면?</h2>
+<p>한 번에 2건씩 호출합니다. 각 칸은 문서 한 건입니다.</p></div>
+<button class="primary" id="play">▶ &nbsp; 연결 끊어 보기</button></div>
+<div id="tracks"></div>
+<p class="note" id="status" aria-live="polite"></p>
+<p class="muted">로컬 Uvicorn과 모의 모델로 얻은 <a class="link" href="https://github.com/sungreong/llm-batch-runner/blob/main/docs/reproduce.py">실험 결과</a>를 재생합니다. 실제 LLM 요청은 보내지 않습니다.</p>
+</section>
+<section><div class="eyebrow">02 &nbsp; / &nbsp; 동작 원리</div>
+<h2>문서 3번을 보내기 전에 무슨 일이 일어날까?</h2>
+<div class="grid">
+<article><b>01</b><h3>FastAPI가 종료를 감지합니다</h3><p>요청 A의 감시 작업이 <code>http.disconnect</code>를 받으면 A의 취소 신호를 켭니다. 동시에 실행 중인 요청 B의 신호는 그대로입니다.</p></article>
+<article><b>02</b><h3>안쪽 함수도 신호를 읽습니다</h3><p><code>ContextVar</code>에 요청별 신호를 담습니다. AnyIO 작업 스레드에서도 같은 신호를 읽기 때문에 함수마다 Request를 전달할 필요가 없습니다.</p></article>
+<article><b>03</b><h3>다음 호출을 막습니다</h3><p>실행기가 대기 중인 문서 전송을 막고 진행 중인 비동기 작업에 취소를 요청합니다. 모델 서버에 이미 도착한 추론은 계속될 수 있습니다.</p></article>
+</div></section>
+<section id="guide"><div class="eyebrow">03 &nbsp; / &nbsp; 적용 방법</div>
+<h2>내 코드에서는 어디를 바꿔야 할까?</h2>
+<p>먼저 배치 경로에 연결 감시를 한 번 등록하세요. 그다음 서비스 구조에 맞는 예제를 선택하세요.</p>
+<div class="tabs" id="tabs"></div>
+<p id="hint"></p><pre id="sample"></pre>
+<div class="row"><a id="source" class="link">전체 코드 보기 ↗</a><button id="copy">코드 복사</button></div>
+</section>
+<section class="panel">
+<div class="eyebrow">04 &nbsp; / &nbsp; 동시 호출 한도</div><h2>500건이 몰리면 몇 건이 기다릴까?</h2>
+<p>API 요청 100개가 각각 문서 5건을 동시에 보냅니다. 같은 프로세스의 모든 실행기가 하나의 <code>CallLimiter</code>를 공유합니다.</p>
+<div class="tabs" id="limits"><button>50</button><button>100</button><button>200</button><button value="500">공유 안 함</button></div>
+<div style="background:#dce6e2;border-radius:8px;overflow:hidden"><div id="bar" style="height:18px;background:#008875"></div></div>
+<p id="capacity" aria-live="polite" style="margin:14px 0;font-weight:bold;color:#006b59"></p>
+<p>한 건이 끝나면 빈자리에 다음 문서가 들어갑니다. 대기 중인 요청이 취소되면 해당 요청의 남은 문서는 보내지 않습니다. 기본 설정에는 대기 시간 상한이 없습니다.</p>
+<a class="link" href="https://github.com/sungreong/llm-batch-runner/blob/main/src/demo/settings.py">공유 리미터 설정 보기 ↗</a>
+</section>
+<section id="faq"><div class="eyebrow">05 &nbsp; / &nbsp; 자주 묻는 질문</div>
+<h2>실제 서비스에 적용하기 전에</h2>
+<details open><summary>Ctrl+C를 눌러도 계속 호출됩니다. 어디부터 확인하나요?</summary><p>서버 로그에서 ‘클라이언트 연결 종료’와 ‘배치 중단’을 찾으세요. 첫 로그가 없으면 프록시를 거치지 않고 직접 호출한 뒤 감시 등록 위치를 확인하세요. 비동기 라우터에서 긴 동기 함수를 직접 실행하면 감시 작업도 멈춥니다. 첫 로그만 있다면 실행기를 거쳐 모델을 호출하는지, 같은 모듈의 요청 문맥을 쓰는지 확인하세요.</p></details>
+<details><summary>FastAPI나 LangChain 버전이 달라도 되나요?</summary><p>FastAPI 0.116.1에서는 일반 Depends를 사용합니다. 0.121.0부터 지원하는 함수 범위가 있으면 헬퍼가 자동으로 선택합니다. 0.118~0.120은 미검증입니다. FastAPI 0.116.1과 0.136.3에서 각각 LangChain 1.1.3으로 테스트했습니다. <a class="link" href="https://github.com/sungreong/llm-batch-runner#readme">패키지별 조합 확인 ↗</a></p></details>
+<details><summary>한 문서가 타임아웃되면 나머지도 중단되나요?</summary><p>기본 예제는 다른 문서를 계속 처리합니다. 모델 통신 제한은 60초이며 전체 배치나 대기 시간의 제한과 다릅니다. 재시도 가능한 오류는 최초 호출과 재시도 2회, 실패 문서 재처리 1라운드로 문서당 최대 6회 호출합니다. 최종 실패 위치는 응답의 <code>failed_indices</code>에서 확인하세요.</p></details>
+<details><summary>어떤 경로에 감시를 붙이면 안 되나요?</summary><p>이 예제는 일반 JSON 요청의 본문 전체를 메모리에 읽습니다. 대용량 업로드, 스트리밍, 다른 코드가 이미 수신 이벤트를 읽는 경로에는 함께 적용하지 마세요.</p></details>
+</section>
+<section><h2>내 컴퓨터에서 재현하기</h2><p>Docker Compose와 Git이 있으면 API 키 없이 모의 모델로 확인할 수 있습니다.</p>
+<pre>git clone https://github.com/sungreong/llm-batch-runner.git
+cd llm-batch-runner
+docker compose up -d --build --wait
+docker compose exec -T api python -m demo.client</pre>
+<a class="action primary" href="llm-batch.html">그림과 함께 전체 글 읽기 →</a></section>
+</main>
+<footer><strong>LLM Batch Runner</strong><a href="https://github.com/sungreong/llm-batch-runner">GitHub 저장소 ↗</a><a href="#">맨 위로 ↑</a></footer>
+<script>
+const el=id=>document.getElementById(id)
+const draw=(n,cut)=>{
+ el('tracks').innerHTML=['llm.batch()','runner.batch()'].map((name,i)=>{
+ const extra=i?0:n
+ const cells=Array.from({length:8},(_,j)=>{
+ const state=j<2?'initial':i&&cut?'stop':j<2+extra?'late':''
+ return '<span class="cell '+state+'">'+(state==='stop'?'×':j+1)+'</span>'
+ }).join('')
+ return '<div class="track"><div><strong>'+name+'</strong><small>'+(i?'연결 감시 적용':'기본 LangChain')+'</small></div><div class="cells" aria-hidden="true">'+cells+'</div><div class="count" style="color:'+(i?'#007866':'#b54624')+'">'+extra+'건<small>추가 전송</small></div></div>'
+ }).join('')
+ el('status').textContent=!cut?'1번과 2번을 전송했습니다. 아직 클라이언트가 연결되어 있습니다.':n===6?'연결 종료 후 기본 배치는 3~8번까지 보냈습니다. 감시를 적용한 실행기는 남은 6건을 모두 멈췄습니다.':'연결이 끊겼습니다. 기본 배치만 다음 문서를 계속 보냅니다.'
+}
+draw(6,true)
+let timers=[]
+el('play').onclick=()=>{
+ timers.forEach(clearTimeout)
+ draw(0,false)
+ el('play').textContent='↻ 다시 시작'
+ timers=[0,2,4,6].map((n,j)=>setTimeout(()=>draw(n,true),700+j*610))
+}
+const samples=[
+['여러 라우터','일반 JSON 배치 경로만 상위 라우터로 묶습니다. 앱에 같은 경로를 다시 등록하지 마세요.','api.py',`from fastapi import APIRouter, FastAPI
+from demo import routes
+from llm_runner.fastapi_batch import disconnect_dependency
+
+app = FastAPI()
+jobs = APIRouter(dependencies=[disconnect_dependency()])
+jobs.include_router(routes.batch_router)
+jobs.include_router(routes.mixed_router)
+app.include_router(jobs)
+app.include_router(routes.health_router)`],
+['lifespan','기존에 시작 시 라우터를 등록한다면 이 방식을 선택합니다. 위 등록 방식과 둘 중 하나만 사용합니다.','api.py',`from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from demo.api import register_routes
+
+@asynccontextmanager
+async def lifespan(app):
+    register_routes(app)
+    yield
+
+app = FastAPI(lifespan=lifespan)`],
+['동기 서비스','FastAPI def 라우터는 작업 스레드에서 실행됩니다. 안쪽 함수에서 실행기를 생성해도 공용 리미터를 사용합니다.','routes.py',`from demo.settings import make_runner
+
+def service(prompts):
+    runner = make_runner()
+    return runner.batch(prompts)`],
+['비동기 서비스','async def 라우터에서 이 함수를 await로 호출하세요. 이벤트 루프가 다른 요청의 연결 종료도 감시할 수 있습니다.','routes.py',`from demo.settings import make_runner
+
+async def async_service(prompts):
+    return await make_runner().abatch(prompts)`],
+['DB + pandas 혼합','비동기 DB에서 읽은 값만 작업 스레드로 보냅니다. 동기 서비스가 pandas 전처리와 중첩된 모델 호출을 맡습니다. 저장과 실패 처리는 전체 코드에서 확인하세요.','mixed.py',`from starlette.concurrency import run_in_threadpool
+from demo.mixed import sync_analysis
+
+async def analyze(db):
+    rows = await db.execute_fetchall(
+        "SELECT idx, prompt FROM documents ORDER BY idx"
+    )
+    return await run_in_threadpool(sync_analysis, rows, strip=True)`]]
+function choose(parent,button){
+ for(const child of parent.children)child.setAttribute('aria-pressed',String(child===button))
+}
+for(const [label,hint,file,code] of samples){
+ const b=document.createElement('button')
+ b.textContent=label
+ b.onclick=()=>{
+ choose(el('tabs'),b)
+ el('sample').textContent=code
+ el('hint').textContent=hint
+ el('source').href='https://github.com/sungreong/llm-batch-runner/blob/main/src/demo/'+file
+ el('copy').textContent='코드 복사'
+ }
+ el('tabs').append(b)
+}
+el('tabs').firstChild.click()
+el('copy').onclick=async()=>{
+ try{await navigator.clipboard.writeText(el('sample').textContent);el('copy').textContent='복사 완료'}
+ catch{el('copy').textContent='코드를 직접 선택해 복사하세요'}
+}
+for(const b of el('limits').children)b.onclick=()=>{
+ choose(el('limits'),b)
+ const n=Number(b.value||b.textContent)
+ el('bar').style.width=n/5+'%'
+ el('capacity').textContent='최대 동시 실행 '+n+'건 · 첫 호출 시 대기 '+(500-n)+'건'
+}
+el('limits').children[1].click()
+</script>
+</body></html>
